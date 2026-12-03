@@ -48,7 +48,7 @@ export function Composer({
   allowViewOnce?: boolean;
   editing: EditingState | null;
   replyingTo: ReplyingState | null;
-  onSend: (body: string, files: PendingFile[]) => void;
+  onSend: (body: string, files: PendingFile[]) => void | boolean;
   onSendSticker?: (payload: StickerPayload) => void;
   /** "+" → Location: send the current location (the chat asks to confirm first). */
   onShareLocation?: () => void;
@@ -115,7 +115,7 @@ export function Composer({
       }
       return;
     }
-    onSend(body, files);
+    if (onSend(body, files) === false) return;
     setBody("");
     setFiles([]);
     textRef.current?.focus();

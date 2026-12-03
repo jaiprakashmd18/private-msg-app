@@ -7,6 +7,7 @@
  * Stored per user in localStorage. The PIN itself is never stored, only a
  * salted PBKDF2-SHA-256 hash.
  */
+import { clearOfflineChats } from "@/lib/offline-chats";
 import { isNativeApp, NATIVE_BIOMETRIC_ID, nativeBiometricsAvailable, nativeBiometricVerify } from "@/lib/native";
 
 export interface LockConfig {
@@ -102,6 +103,7 @@ function setCookie(on: boolean) {
 }
 
 export function saveLock(userId: string, config: LockConfig): void {
+  clearOfflineChats();
   storage()?.setItem(key(userId), JSON.stringify(config));
   setCookie(true);
   window.dispatchEvent(new Event("app-lock-changed"));

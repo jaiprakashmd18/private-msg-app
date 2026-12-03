@@ -34,6 +34,7 @@ interface PushTarget {
   p256dh: string;
   auth: string;
   show_preview: boolean;
+  privacy_mode?: "full" | "sender" | "private";
   conversation_id: string;
   conversation_kind?: "direct" | "group";
   conversation_title?: string | null;
@@ -62,11 +63,15 @@ export interface PushPayload {
   tag: string;
   /** Vibration pattern (Android), for "thinking of you". */
   vibrate?: number[];
+  ttl?: number;
 }
 
 export function buildPayload(t: Omit<PushTarget, "endpoint" | "p256dh" | "auth">): PushPayload {
   const url = `/chat/${t.conversation_id}`;
   const sender = t.sender_name || "Someone";
+  if (t.privacy_mode === "private") return { title: "New message", body: "", url, tag: `message-${t.conversation_id}` };
+  if (t.privacy_mode === "sender") return { title: sender, body: "New message", url, tag: `message-${t.conversation_id}` };
+  if (t.privacy_mode === "full") t = { ...t, show_preview: true };
   if (t.event?.type === "nudge") {
     const tap = tapFor(t.event.kind);
     return { title: sender, body: tap.notification, url, tag: `nudge-${t.conversation_id}`, vibrate: [120, 60, 120, 60, 240] };
@@ -175,6 +180,34 @@ export async function notifyNewMessage(
   const targets = (data ?? []) as PushTarget[];
   if (targets.length === 0) return 0;
 
+  const { data: preferences, error: preferencesError } = await service.rpc("server_notification_modes", {
+    p_endpoints: targets.map((target) => target.endpoint),
+  });
+  // Rollouts can briefly have a newer app than database. Use minimal push
+  // content whenever preferences cannot be read.
+  const byEndpoint = new Map<string, PushTarget["privacy_mode"]>(
+    (preferences ?? []).map((row: Pick<PushTarget, "endpoint"> & { mode: PushTarget["privacy_mode"] }) => [row.endpoint, row.mode]),
+  );
+  for (const target of targets) {
+    target.privacy_mode = preferencesError ? "private" : byEndpoint.get(target.endpoint);
+  }
+
+
+  return sendTargets(service, origin, targets.map(t => ({ ...t, payload: buildPayload(t) })));
+}
+
+export async function notifyCall(service: SupabaseClient, callId: string, sender: string, origin: string) {
+  const { data, error } = await service.rpc("server_call_targets", { p_call: callId, p_sender: sender });
+  if (error) throw error;
+  type CallTarget = Pick<PushTarget, "endpoint" | "auth" | "p256dh" | "conversation_id"> & { mode: string };
+  return sendTargets(service, origin, ((data ?? []) as CallTarget[]).map(t => ({
+    ...t, payload: { title: t.mode === "video" ? "Incoming video call" : "Incoming voice call",
+      body: "Open Loveline to answer", url: `/chat/${t.conversation_id}`, tag: `call-${callId}`, ttl: 30 },
+  })));
+}
+
+async function sendTargets(service: SupabaseClient, origin: string,
+  targets: (Pick<PushTarget,"endpoint" | "auth" | "p256dh"> & { payload: PushPayload })[]) {
   const web = targets.filter((t) => !isNativeEndpoint(t.endpoint));
   const phones = targets.filter((t) => isNativeEndpoint(t.endpoint));
 
@@ -185,15 +218,14 @@ export async function notifyNewMessage(
     const keys = await getVapidKeys(service);
     const options = {
       vapidDetails: { subject: vapidSubject(origin), publicKey: keys.publicKey, privateKey: keys.privateKey },
-      TTL: 60 * 60 * 24,
       urgency: "high" as const,
     };
     const results = await Promise.allSettled(
       web.map((t) =>
         webpush.sendNotification(
           { endpoint: t.endpoint, keys: { p256dh: t.p256dh, auth: t.auth } },
-          JSON.stringify(buildPayload(t)),
-          options,
+          JSON.stringify(t.payload),
+          { ...options, TTL: t.payload.ttl ?? 86400 },
         ),
       ),
     );
@@ -211,7 +243,7 @@ export async function notifyNewMessage(
 
   // The Android / iOS app (Firebase / Apple).
   if (phones.length > 0) {
-    const results = await Promise.allSettled(phones.map((t) => sendNative(t.endpoint, buildPayload(t))));
+    const results = await Promise.allSettled(phones.map((t) => sendNative(t.endpoint, t.payload)));
     results.forEach((r, i) => {
       if (r.status === "rejected") logServerError("push.native", r.reason);
       else if (r.value === "sent") sent += 1;

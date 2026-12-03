@@ -7,76 +7,77 @@
 @custom-variant split (@media (min-width: 768px) and (min-height: 500px));
 
 /*
- * Design tokens for the plum and rose palette. Conversation color overrides
+ * Design tokens for the light and green-black dark palettes. Conversation color overrides
  * remain independent of the default bubble colors.
  */
 :root {
   --radius: 1rem;
-  --background: #fffaf7;
-  --foreground: #241923;
-  --grouped: #f4ecef;
-  --card: #fffaf7;
-  --card-foreground: #241923;
-  --popover: #fffaf7;
-  --popover-foreground: #241923;
-  --primary: #713b5b;
-  --primary-foreground: #fffaf7;
-  --secondary: #f0e5eb;
-  --secondary-foreground: #241923;
-  --muted: #f4ecef;
-  --muted-foreground: #675563;
-  --accent: #ecdde7;
-  --accent-foreground: #241923;
+  --background: #f8fbf5;
+  --foreground: #16291e;
+  --grouped: #edf3e9;
+  --card: #f8fbf5;
+  --card-foreground: #16291e;
+  --popover: #f8fbf5;
+  --popover-foreground: #16291e;
+  --primary: #30583b;
+  --primary-foreground: #f8fbf5;
+  --secondary: #e1ebdd;
+  --secondary-foreground: #16291e;
+  --muted: #edf3e9;
+  --muted-foreground: #4b6254;
+  --accent: #d7e7d2;
+  --accent-foreground: #16291e;
   --destructive: #d70015;
-  --destructive-foreground: #fffaf7;
+  --destructive-foreground: #f8fbf5;
   --success: #248a3d;
-  --border: #e3d4dd;
-  --input: #f2e7ee;
-  --ring: #894d73;
-  --bubble-mine: #713b5b;
-  --bubble-mine-foreground: #fffaf7;
-  --bubble-theirs: #f0e5eb;
-  --bubble-theirs-foreground: #241923;
-  --sidebar: #fcf5f5;
+  --border: #c9dacb;
+  --input: #e5eee2;
+  --ring: #4b7655;
+  --bubble-mine: #30583b;
+  --bubble-mine-foreground: #f8fbf5;
+  --bubble-theirs: #e1ebdd;
+  --bubble-theirs-foreground: #16291e;
+  --sidebar: #f1f7ee;
   /* Liquid glass */
   --glass: rgb(255 255 255 / 0.62);
-  --glass-strong: rgb(250 250 252 / 0.82);
+  --glass-strong: rgb(245 251 243 / 0.88);
   --glass-border: rgb(255 255 255 / 0.75);
   --glass-shadow: 0 10px 40px rgb(0 0 0 / 0.12);
 }
 
 .dark {
-  --background: #120b11;
-  --foreground: #fbeaf1;
-  --grouped: #0d080c;
-  --card: #20101a;
-  --card-foreground: #fbeaf1;
-  --popover: #281420;
-  --popover-foreground: #fbeaf1;
-  --primary: #f6a8bb;
-  --primary-foreground: #2b101c;
-  --secondary: #361927;
-  --secondary-foreground: #fbeaf1;
-  --muted: #26131e;
-  --muted-foreground: #c9a6b8;
-  --accent: #3b1c2c;
-  --accent-foreground: #fff0f4;
+  --background: #0a110e;
+  --foreground: #f2fbee;
+  --grouped: #0a0d0a;
+  --card: #182016;
+  --card-foreground: #f2fbee;
+  --popover: #1e281b;
+  --popover-foreground: #f2fbee;
+  --primary: #cdf6b2;
+  --primary-foreground: #1d2b17;
+  --secondary: #273621;
+  --secondary-foreground: #f2fbee;
+  --muted: #1c2619;
+  --muted-foreground: #b7c9b0;
+  --accent: #2b3b25;
+  --accent-foreground: #f7fff2;
   --destructive: #a52847;
   --destructive-foreground: #fff1f4;
   --success: #68cf9f;
-  --border: #472637;
-  --input: #331927;
-  --ring: #f6a8bb;
-  --bubble-mine: #7d2849;
-  --bubble-mine-foreground: #fff2f5;
-  --bubble-theirs: #321823;
-  --bubble-theirs-foreground: #fbeaf1;
-  --sidebar: #170c14;
-  --glass: rgb(36 17 29 / 0.78);
-  --glass-strong: rgb(42 20 33 / 0.92);
-  --glass-border: rgb(246 168 187 / 0.15);
+  --border: #36472f;
+  --input: #253321;
+  --ring: #cdf6b2;
+  --bubble-mine: #517d3a;
+  --bubble-mine-foreground: #f8fff4;
+  --bubble-theirs: #24321e;
+  --bubble-theirs-foreground: #f2fbee;
+  --sidebar: #111710;
+  --glass: rgb(23 36 27 / 0.78);
+  --glass-strong: rgb(25 42 30 / 0.92);
+  --glass-border: rgb(185 228 169 / 0.15);
   --glass-shadow: 0 12px 40px rgb(0 0 0 / 0.55);
 }
+
 
 @theme inline {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, "Segoe UI", Roboto,
@@ -276,9 +277,9 @@ html[data-keyboard="open"] .app-shell {
 
 .login-brand {
   background:
-    radial-gradient(ellipse at 18% 108%, #752441 0%, transparent 56%),
-    radial-gradient(ellipse at 100% 0%, #4c1b35 0%, transparent 52%),
-    #190b16;
+    radial-gradient(ellipse at 18% 108%, #4b7534 0%, transparent 56%),
+    radial-gradient(ellipse at 100% 0%, #334c29 0%, transparent 52%),
+    #121911;
 }
 
 .conversation-canvas {
@@ -287,4 +288,101 @@ html[data-keyboard="open"] .app-shell {
     radial-gradient(ellipse at 80% 100%, color-mix(in oklab, var(--bubble-mine) 20%, transparent), transparent 68%),
     radial-gradient(color-mix(in oklab, var(--foreground) 11%, transparent) 1px, transparent 1px);
   background-size: auto, 20px 20px;
+}
+
+.chat-theme-midnight-rose,
+.chat-theme-moonlight,
+.chat-theme-ember,
+.chat-theme-doomsday {
+  --foreground: #fff2f6;
+  --background: #170d15;
+  --muted: #281825;
+  --muted-foreground: #d6adbf;
+  --primary: #f5a8bf;
+  --bubble-mine: #7e234c;
+  --bubble-theirs: #311926;
+  --bubble-mine-foreground: #fff7fa;
+  --bubble-theirs-foreground: #fff2f6;
+  --theme-glow: #41132d;
+  color: var(--foreground);
+  background-color: var(--background);
+  background-image:
+    radial-gradient(ellipse at 22% 0%, var(--theme-glow), transparent 62%),
+    radial-gradient(ellipse at 100% 100%, var(--theme-glow), transparent 48%);
+  background-size: auto;
+}
+
+.chat-theme-moonlight {
+  --background: #0d1326;
+  --muted: #202943;
+  --muted-foreground: #b6c5e8;
+  --primary: #b9c7ff;
+  --bubble-mine: #3d5095;
+  --bubble-theirs: #232d4a;
+  --theme-glow: #25335f;
+}
+
+.chat-theme-ember {
+  --background: #21100d;
+  --muted: #39221d;
+  --muted-foreground: #edbea9;
+  --primary: #ffc2a3;
+  --bubble-mine: #8a3e30;
+  --bubble-theirs: #40241e;
+  --theme-glow: #51261c;
+}
+
+.chat-theme-doomsday {
+  --foreground: #f0fbef;
+  --background: #0a1713;
+  --muted: #1b3027;
+  --muted-foreground: #c5d8c8;
+  --primary: #bbdf91;
+  --bubble-mine: #345437;
+  --bubble-theirs: #20352e;
+  background-image: linear-gradient(#07161050, #06141188), url("/doomsday.webp");
+  background-position: center 48%;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+html:not(.dark) .chat-theme-doomsday {
+  --foreground: #16291e;
+  --background: #eff6e9;
+  --muted: #dcebd7;
+  --muted-foreground: #314d3b;
+  --primary: #2d5739;
+  --primary-foreground: #f8fbf5;
+  --bubble-mine: #30583b;
+  --bubble-mine-foreground: #f8fbf5;
+  --bubble-theirs: #f3f8f0;
+  --bubble-theirs-foreground: #16291e;
+  background-image: linear-gradient(#eff6e9ed, #eff6e9d6), url("/doomsday.webp");
+}
+
+.seasonal-snow {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.seasonal-snow span {
+  position: absolute;
+  top: -8px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #effcf8;
+  box-shadow: 0 0 3px #223f36;
+  animation: seasonal-snowfall linear infinite;
+}
+
+@keyframes seasonal-snowfall {
+  from { transform: translate(0, 0); }
+  to { transform: translate(25px, calc(100dvh + 12px)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seasonal-snow { display: none; }
 }

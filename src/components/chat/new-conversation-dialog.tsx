@@ -1,8 +1,9 @@
 "use client";
 
+import { OfficialBadge } from "@/components/official-badge";
 import { ArrowLeft, Check, Copy, Mail, Share2, UserPlus, Users, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useApp } from "@/components/app-provider";
 import { useChat } from "@/components/chat/chat-provider";
@@ -16,14 +17,14 @@ import { Spinner } from "@/components/ui/spinner";
 import {
   cancelInvitation,
   createGroup,
-  getOrCreateConversation,
+  requestDirectChat,
   type InviteResult,
-  inviteContact,
   listDirectory,
   listMyInvitations,
 } from "@/lib/data/chat";
+import { normalizeContactDetails, readVCard, type ContactDetails } from "@/lib/contact-sync";
 import { displayNameOf } from "@/lib/format";
-import { isNativeApp } from "@/lib/native";
+import { hasNativeContactPicker, isNativeApp, pickNativeContacts } from "@/lib/native";
 import { cn } from "@/lib/utils";
 import type { DirectoryEntry } from "@/types/app";
 
@@ -59,8 +60,8 @@ export function NewConversationDialog({
             {mode === "group"
               ? "Name the group and choose who's in it."
               : mode === "invite"
-                ? "Add their email. They can sign in straight away and you'll see each other in your contacts."
-                : "Choose one of your contacts, or invite someone new."}
+                ? "Enter their email to send a Loveline invitation."
+                : "Open an existing chat, send a message request, or invite someone new."}
           </DialogDescription>
         </DialogHeader>
         {/* Mounted only while open, so each opening starts with fresh state. */}
@@ -97,13 +98,62 @@ function PeoplePicker({
   const [pending, setPending] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [groupName, setGroupName] = useState("");
+  const importInput = useRef<HTMLInputElement>(null);
+  const directoryRevision = useRef(0);
+  const [canPickContacts, setCanPickContacts] = useState(false);
+
+  useEffect(() => {
+    const picker = (navigator as Navigator & { contacts?: { select?: unknown } }).contacts;
+    Promise.resolve().then(() => setCanPickContacts(hasNativeContactPicker() || typeof picker?.select === "function"));
+  }, []);
+
+  async function syncContacts(readContacts: () => Promise<ContactDetails[]>) {
+    setPending("sync");
+    try {
+      const contacts = await readContacts();
+      if (contacts.length === 0) return;
+      const { emails, phones } = normalizeContactDetails(contacts);
+      if (emails.length + phones.length === 0) {
+        toast.info("Choose contacts with emails or numbers that include the country code.");
+        return;
+      }
+      if (emails.length + phones.length > 2000) {
+        toast.error("Choose up to 2,000 email addresses and phone numbers.");
+        return;
+      }
+      const { data, error } = await supabase.rpc("sync_chat_contacts", { p_emails: emails, p_phones: phones });
+      if (error) throw error;
+      const revision = ++directoryRevision.current;
+      setSelected(new Set());
+      setFilter("");
+      const rows = await listDirectory(supabase);
+      if (revision === directoryRevision.current) setPeople(rows);
+      if (data === 0) {
+        toast.info("No matches. Try the email they use on Loveline or their verified number with country code.");
+      } else {
+        toast.success(`${data} Loveline contacts matched`);
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      if (error instanceof DOMException && ["NotAllowedError", "SecurityError", "InvalidStateError"].includes(error.name)) {
+        toast.error("Your browser couldn’t open contacts. Import a .vcf file instead.");
+      } else {
+        reportError(error, error instanceof Error && error.message.startsWith("Choose a vCard")
+          ? error.message : "Could not sync contacts.");
+      }
+    } finally {
+      setPending(null);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
+    const revision = ++directoryRevision.current;
     listDirectory(supabase)
-      .then((rows) => !cancelled && setPeople(rows))
+      .then((rows) => !cancelled && revision === directoryRevision.current && setPeople(rows))
       .catch((err) => {
-        if (!cancelled) setPeople([]);
+        if (cancelled || revision !== directoryRevision.current) return;
+        setPeople([]);
         reportError(err, "Could not load your contacts.");
       });
     return () => {
@@ -120,7 +170,14 @@ function PeoplePicker({
   async function start(person: DirectoryEntry) {
     setPending(person.id);
     try {
-      await open(await getOrCreateConversation(supabase, person.id));
+      const request = await requestDirectChat(supabase, person.id);
+      if (request.chat_id) await open(request.chat_id);
+      else if (request.request_status === "incoming") toast.info("They already sent you a request. Open Message requests to respond.");
+      else if (request.request_status === "declined") toast.info("This message request was declined.");
+      else {
+        toast.success("Message request sent. The chat opens after they accept.");
+        onDone();
+      }
     } catch (err) {
       reportError(err, "Could not start the conversation.");
     } finally {
@@ -164,6 +221,29 @@ function PeoplePicker({
         onChange={(e) => setFilter(e.target.value)}
         autoFocus={mode === "chat"}
       />
+      <div className="flex flex-wrap gap-2">
+        {canPickContacts && <Button type="button" variant="outline" disabled={pending !== null} onClick={() => {
+          if (hasNativeContactPicker()) {
+            void syncContacts(pickNativeContacts);
+            return;
+          }
+          const picker = (navigator as Navigator & { contacts: { select: (fields: string[], options: { multiple: boolean }) => Promise<ContactDetails[]> } }).contacts;
+          void syncContacts(() => picker.select(["email", "tel"], { multiple: true }));
+        }}>Sync contacts</Button>}
+        <Button type="button" variant="outline" disabled={pending !== null} onClick={() => importInput.current?.click()}>Import contacts (.vcf)</Button>
+        <input ref={importInput} type="file" accept=".vcf,text/vcard,text/x-vcard" multiple aria-label="Import vCard contacts" className="hidden" onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = "";
+          if (!files.length) return;
+          if (files.reduce((total, file) => total + file.size, 0) > 2_000_000) {
+            toast.error("Choose vCard files totaling up to 2 MB.");
+            return;
+          }
+          void syncContacts(() => Promise.all(files.map(async file => readVCard(await file.text()))));
+        }} />
+      </div>
+      {!canPickContacts && <p className="text-xs text-muted-foreground">On iPhone, open Contacts → Lists, touch and hold a list, then tap Export. Save the file and import it here.</p>}
+      <p className="text-xs text-muted-foreground">Sync replaces your previous contact matches. Loveline keeps only matched accounts.</p>
       <div className="-mx-2 min-h-24 overflow-y-auto">
         {mode === "chat" && !needle && (
           <button
@@ -197,7 +277,7 @@ function PeoplePicker({
           </div>
         ) : visible.length === 0 ? (
           <p className="px-2 py-6 text-center text-sm text-muted-foreground">
-            {people.length === 0 ? "No contacts yet. Tap “Invite someone” to add people by email." : "No matches."}
+            {people.length === 0 ? "No matching contacts yet. Sync or import your contacts, or invite someone by email." : "No matches."}
           </p>
         ) : (
           <ul className="space-y-0.5" aria-label={mode === "group" ? "Choose group members" : "Contacts"}>
@@ -224,7 +304,7 @@ function PeoplePicker({
                   >
                     <Avatar name={name} seed={p.id} path={p.avatar_path} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium">{name}</span>
+                      <span className="block truncate font-medium">{name}<OfficialBadge email={p.email} /></span>
                       <span className="block truncate text-xs text-muted-foreground">{p.email}</span>
                     </span>
                     {pending === p.id && <Spinner />}
@@ -256,14 +336,14 @@ function PeoplePicker({
   );
 }
 
-/** The message to pass on to the person you invited (the app doesn't send emails). */
-function inviteMessage(email: string) {
-  const url = window.location.origin;
-  return `I invited you to Loveline, our private chat app. Open ${url} and sign in with Google using ${email}.`;
+/** The message to pass on to the person you invited. */
+function inviteMessage(email: string, path = "/") {
+  const url = new URL(path, window.location.origin).href;
+  return `I invited you to Loveline, our private chat app. Open ${url} and create an account or sign in using ${email}.`;
 }
 
-async function shareInvite(email: string) {
-  const text = inviteMessage(email);
+async function shareInvite(email: string, path?: string) {
+  const text = inviteMessage(email, path);
   try {
     if (isNativeApp()) {
       const { Share } = await import("@capacitor/share");
@@ -292,7 +372,7 @@ function InviteForm({ onDone }: { onDone: () => void }) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<(InviteResult & { email: string }) | null>(null);
+  const [result, setResult] = useState<(InviteResult & { email: string; emailSent: boolean; invitePath: string }) | null>(null);
   const [pending, setPending] = useState<Array<{ email: string; created_at: string }> | null>(null);
 
   const loadPending = useCallback(() => {
@@ -311,7 +391,15 @@ function InviteForm({ onDone }: { onDone: () => void }) {
     if (!value) return;
     setBusy(true);
     try {
-      const res = await inviteContact(supabase, value, name);
+      const response = await fetch("/api/invitations", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: value, name: name.trim() }),
+      });
+      const res = await response.json();
+      if (!response.ok) {
+        toast.error(res.error?.message ?? "Could not invite them.");
+        return;
+      }
       setResult({ ...res, email: value.toLowerCase() });
       setEmail("");
       setName("");
@@ -340,16 +428,15 @@ function InviteForm({ onDone }: { onDone: () => void }) {
         <div role="status" className="grid gap-3 rounded-2xl bg-primary/10 p-4 text-sm">
           {result.status === "connected" ? (
             <p>
-              <strong>{result.display_name ?? result.email}</strong> is already on Loveline — you&apos;re now contacts. Find
-              them in your contacts list.
+              <strong>{result.display_name ?? result.email}</strong> is already on Loveline.{result.emailSent ? " We emailed your invitation." : " Share the link to invite them to chat."}
             </p>
           ) : (
             <>
               <p>
-                <strong>{result.email}</strong> can sign in now. Send them the invite so they know:
+                <strong>{result.email}</strong>{result.emailSent ? " was emailed your invitation." : " can join. If no email arrived, share the invitation link below."}
               </p>
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => void shareInvite(result.email)}>
+                <Button size="sm" onClick={() => void shareInvite(result.email, result.invitePath)}>
                   <Share2 /> Share invite
                 </Button>
                 <Button
@@ -357,7 +444,7 @@ function InviteForm({ onDone }: { onDone: () => void }) {
                   variant="outline"
                   onClick={() =>
                     void navigator.clipboard
-                      .writeText(inviteMessage(result.email))
+                      .writeText(inviteMessage(result.email, result.invitePath))
                       .then(() => toast.success("Invite message copied"))
                       .catch(() => toast.error("Couldn't copy"))
                   }
@@ -367,6 +454,9 @@ function InviteForm({ onDone }: { onDone: () => void }) {
               </div>
             </>
           )}
+          {result.status === "connected" && <Button size="sm" onClick={() => void shareInvite(result.email, result.invitePath)}>
+            <Share2 /> Share invite
+          </Button>}
           <Button size="sm" variant="ghost" className="justify-self-start" onClick={onDone}>
             Back to contacts
           </Button>

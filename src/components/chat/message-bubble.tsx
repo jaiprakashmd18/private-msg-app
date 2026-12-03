@@ -1,7 +1,10 @@
 "use client";
 
+import { OfficialBadge } from "@/components/official-badge";
 import {
   AlertCircle,
+  Bookmark,
+  Forward,
   Check,
   CheckCheck,
   Clock,
@@ -9,6 +12,7 @@ import {
   Mic,
   MoreHorizontal,
   Pencil,
+  Pin,
   Reply,
   RotateCw,
   Trash2,
@@ -19,6 +23,8 @@ import { toast } from "sonner";
 import { MessageAttachments } from "@/components/chat/attachment-view";
 import { LinkifiedText, LinkPreviewCard } from "@/components/chat/link-preview";
 import { LocationCard } from "@/components/chat/location-card";
+import { SongCard } from "@/components/chat/song-card";
+import { parseSongLink } from "@/lib/chat-experience";
 import { Sticker } from "@/components/chat/sticker";
 import {
   DropdownMenu,
@@ -167,6 +173,7 @@ export function MessageBubble({
   grouped,
   tail = true,
   senderName,
+  senderEmail,
   nameOf,
   canEdit,
   onEdit,
@@ -174,6 +181,10 @@ export function MessageBubble({
   onRetry,
   onDiscard,
   onReply,
+  onForward,
+  onSaveMemory,
+  onPin,
+  pinned,
   onReact,
   onOpenImage,
   onJumpTo,
@@ -188,18 +199,24 @@ export function MessageBubble({
   tail?: boolean;
   /** Shown above other people's messages in groups. */
   senderName?: string;
+  senderEmail?: string | null;
   nameOf: (userId: string | null) => string;
   canEdit: boolean;
   onEdit: () => void;
   onDelete: () => void;
   onRetry: () => void;
   onDiscard: () => void;
-  onReply: () => void;
+  onReply?: () => void;
+  onForward?: () => void;
+  onSaveMemory?: () => void;
+  onPin?: () => void;
+  pinned?: boolean;
   onReact: (emoji: string) => void;
   onOpenImage: (attachmentId: string) => void;
   onJumpTo: (messageId: string) => void;
 }) {
   const deleted = Boolean(message.deleted_at);
+  const song = parseSongLink(message.body);
   const special = !deleted && Boolean(message.sticker || message.gif);
   // One to three emoji on their own are shown big, without a bubble.
   const bigEmoji =
@@ -251,12 +268,12 @@ export function MessageBubble({
       touch.current = null;
       return;
     }
-    if (dx > 8) start.active = true;
+    if (onReply && dx > 8) start.active = true;
     if (start.active) setDragX(Math.max(0, Math.min(dx, 80)));
   };
   const onTouchEnd = () => {
     if (touch.current?.timer) clearTimeout(touch.current.timer);
-    if (dragX > 56) {
+    if (onReply && dragX > 56) {
       navigator.vibrate?.(15);
       onReply();
     }
@@ -301,7 +318,7 @@ export function MessageBubble({
         style={{ transform: dragX ? `translateX(${dragX}px)` : undefined, transition: dragX ? "none" : "transform 150ms" }}
       >
         {senderName && !mine && !grouped && (
-          <span className="mb-0.5 px-3 text-xs text-muted-foreground">{senderName}</span>
+          <span className="mb-0.5 px-3 text-xs text-muted-foreground">{senderName}<OfficialBadge email={senderEmail} /></span>
         )}
         <div className={cn("relative flex items-center gap-1.5", mine && "flex-row-reverse")}>
           <div
@@ -378,6 +395,8 @@ export function MessageBubble({
                   <GifImage gif={message.gif} />
                 ) : sharedLocation ? (
                   <LocationCard location={sharedLocation} mine={mine} />
+                ) : song ? (
+                  <SongCard song={song} />
                 ) : bigEmoji ? (
                   <p className="text-5xl leading-tight" aria-label={message.body}>
                     {message.body}
@@ -446,9 +465,12 @@ export function MessageBubble({
                   ))}
                 </div>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={onReply}>
+                {onReply && <DropdownMenuItem onSelect={onReply}>
                   <Reply /> Reply
-                </DropdownMenuItem>
+                </DropdownMenuItem>}
+                {onForward && <DropdownMenuItem onSelect={onForward}><Forward /> Forward</DropdownMenuItem>}
+                {onPin && <DropdownMenuItem onSelect={onPin}><Pin /> {pinned ? "Unpin message" : "Pin message"}</DropdownMenuItem>}
+                {onSaveMemory && <DropdownMenuItem onSelect={onSaveMemory}><Bookmark /> {song ? "Save song to Our Space" : "Save to Memories"}</DropdownMenuItem>}
                 {message.body && !special && (
                   <DropdownMenuItem
                     onSelect={() => {

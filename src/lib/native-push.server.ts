@@ -107,7 +107,7 @@ export function fcmMessage(token: string, payload: PushPayload) {
       android: {
         priority: "HIGH",
         collapse_key: payload.tag.slice(0, 64),
-        ttl: "86400s",
+        ttl: `${payload.ttl ?? 86400}s`,
         notification: {
           channel_id: "messages",
           tag: payload.tag,
@@ -241,7 +241,7 @@ export async function sendApns(
     "apns-topic": config.bundleId,
     "apns-push-type": "alert",
     "apns-priority": "10",
-    "apns-expiration": String(Math.floor(Date.now() / 1000) + 86_400),
+    "apns-expiration": String(Math.floor(Date.now() / 1000) + (payload.ttl ?? 86400)),
     "apns-collapse-id": payload.tag.slice(0, 64),
     "content-type": "application/json",
   };

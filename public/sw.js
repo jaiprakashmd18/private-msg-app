@@ -1,11 +1,11 @@
 /* Ghostline service worker: makes the app installable, shows an offline page,
  * and displays push notifications. It deliberately caches NO messages or
  * user data — only the static offline page. */
-const OFFLINE_CACHE = "offline-v2";
+const OFFLINE_CACHE = "offline-v6";
 const OFFLINE_URL = "/offline.html";
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(OFFLINE_CACHE).then((cache) => cache.add(OFFLINE_URL)));
+  event.waitUntil(caches.open(OFFLINE_CACHE).then((cache) => cache.addAll([OFFLINE_URL, "/offline-outbox.js"].map(url => new Request(url, { cache: "reload" })))));
   self.skipWaiting();
 });
 
@@ -20,6 +20,10 @@ self.addEventListener("activate", (event) => {
 
 // Network first for page loads; the offline page only when the network fails.
 self.addEventListener("fetch", (event) => {
+  if (event.request.url === new URL("/offline-outbox.js", self.location.origin).href) {
+    event.respondWith(caches.match(event.request).then(r => r || fetch(event.request)));
+    return;
+  }
   if (event.request.mode !== "navigate") return;
   event.respondWith(
     fetch(event.request).catch(() => caches.match(OFFLINE_URL).then((r) => r || Response.error())),
@@ -36,7 +40,7 @@ self.addEventListener("push", (event) => {
   const url = data.url || "/chat";
   // Tell the server the message reached this phone (✓✓ for the sender).
   const conversationId = (url.match(/^\/chat\/([0-9a-f-]{36})/) || [])[1];
-  const delivered = conversationId
+  const delivered = conversationId && !data.tag?.startsWith("call-")
     ? fetch("/api/push/delivered", {
         method: "POST",
         credentials: "same-origin",

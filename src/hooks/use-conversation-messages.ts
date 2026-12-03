@@ -16,6 +16,7 @@ import {
   type UploadedAttachment,
 } from "@/lib/data/chat";
 import { sendSticker as sendStickerApi, type StickerPayload } from "@/lib/data/couple";
+import { enqueue } from "../../public/offline-outbox.js";
 import { requestPushForMessage } from "@/lib/pwa-client";
 import { MESSAGES_PAGE_SIZE } from "@/lib/constants";
 import type { Message, PendingFile, Reaction, UiMessage } from "@/types/app";
@@ -197,6 +198,16 @@ export function useConversationMessages(conversationId: string) {
         setMessages((prev) => upsert(prev, full));
         refreshSoon();
       } catch (err) {
+        const networkFailure = !navigator.onLine || (err instanceof TypeError) ||
+          (err && typeof err === "object" && "message" in err && /failed to fetch|networkerror|load failed/i.test(String(err.message)));
+        if (networkFailure && !files.length && !replyTo) {
+          try {
+            enqueue(access.user_id, conversationId, body, clientId);
+            uploadedRef.current.delete(clientId);
+            setMessages(prev => prev.filter(m => m.client_id !== clientId || !m.local_status));
+            return;
+          } catch { /* Keep the in-memory retry action when persistent storage is unavailable. */ }
+        }
         setMessages((prev) =>
           prev.map((m) => (m.client_id === clientId && m.local_status ? { ...m, local_status: "failed" } : m)),
         );

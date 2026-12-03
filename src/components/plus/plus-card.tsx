@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useApp } from "@/components/app-provider";
+import { GiftCode } from "@/components/plus/gift-code";
 import { PlusDialog } from "@/components/plus/plus-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,8 +13,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { formatDateTime } from "@/lib/format";
 import { isNativeApp } from "@/lib/native";
-import { PLUS_NAME, STRIPE_ENABLED, startSubscribe } from "@/lib/plus";
-import { payWithRazorpay, RAZORPAY_ENABLED } from "@/lib/razorpay";
+import { PLUS_NAME } from "@/lib/plus";
+import { startRazorpayMonthly, payWithRazorpay } from "@/lib/razorpay";
 import type { SubscriptionState } from "@/types/app";
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -26,11 +27,11 @@ const SOURCE_LABEL: Record<string, string> = {
 
 /** Settings card: your Loveline Plus status, and a Subscribe / Manage button. */
 export function PlusCard() {
-  const { supabase, access } = useApp();
+  const { supabase, access, plusPayment } = useApp();
   const router = useRouter();
   const [sub, setSub] = useState<SubscriptionState | null>(null);
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState<"rz" | "stripe" | null>(null);
+  const [busy, setBusy] = useState<"rz" | "monthly" | "cancel" | null>(null);
   const canPayHere = !isNativeApp();
   // True while finishing a just-completed checkout (confirming the payment).
   const [activating, setActivating] = useState(false);
@@ -143,10 +144,26 @@ export function PlusCard() {
   }
 
   async function subscribe() {
-    setBusy("stripe");
-    const result = await startSubscribe();
+    setBusy("monthly");
+    const result = await startRazorpayMonthly();
     setBusy(null);
     if (!result.ok) toast(result.message);
+  }
+
+  async function cancelRenewal() {
+    if (!window.confirm("Stop your monthly renewal? Plus stays active through your paid period.")) return;
+    setBusy("cancel");
+    try {
+      const response = await fetch("/api/billing/razorpay/subscription/cancel", { method: "POST" });
+      if (!response.ok) throw new Error("Cancellation failed");
+      toast.success("Renewal canceled.");
+      load();
+      router.refresh();
+    } catch {
+      toast.error("Could not cancel renewal. Try again.");
+    } finally {
+      setBusy(null);
+    }
   }
 
   return (
@@ -171,43 +188,59 @@ export function PlusCard() {
               {sub.source ? ` (via ${SOURCE_LABEL[sub.source] ?? sub.source})` : ""}.
             </p>
             <p className="text-muted-foreground">
-              {sub.cancel_at_period_end && sub.current_period_end
+              {(sub.source === "admin" || sub.cancel_at_period_end) && sub.current_period_end
                 ? `Ends on ${formatDateTime(sub.current_period_end)}.`
                 : sub.current_period_end
                   ? `Renews on ${formatDateTime(sub.current_period_end)}.`
                   : "No end date."}
             </p>
-            <p className="text-xs text-muted-foreground">
-              To change or cancel, use the store you subscribed through (App Store / Google Play), the Stripe email receipt,
-              or ask the administrator.
-            </p>
+            {sub.source === "razorpay" && sub.current_period_end && !sub.cancel_at_period_end && (
+              <Button variant="outline" disabled={busy !== null} onClick={() => void cancelRenewal()}>
+                {busy === "cancel" && <Spinner />} Cancel renewal
+              </Button>
+            )}
+            {sub.source === "admin" && (
+              <p className="text-xs text-muted-foreground">An administrator can manage this free grant.</p>
+            )}
+            {(sub.source === "stripe" || sub.source === "apple" || sub.source === "google") && (
+              <p className="text-xs text-muted-foreground">
+                Manage your subscription through the original checkout provider.
+              </p>
+            )}
           </>
         ) : (
           <>
             <p className="text-muted-foreground">
-              You&apos;re on the free plan. Unlock the couple pack for both of you — one payment, forever.
+              You&apos;re on the free plan. One partner’s Plus access unlocks the couple pack for both.
             </p>
             <div className="flex flex-wrap gap-2">
-              {canPayHere && RAZORPAY_ENABLED && (
+              {canPayHere && plusPayment.razorpay && (
                 <Button onClick={() => void payRazorpay()} disabled={busy !== null}>
-                  {busy === "rz" ? <Spinner /> : <Smartphone />} Pay with UPI / Google Pay
+                  {busy === "rz" ? <Spinner /> : <Smartphone />} Pay {plusPayment.razorpayPrice} once with Razorpay
                 </Button>
               )}
-              {canPayHere && STRIPE_ENABLED && (
+              {canPayHere && plusPayment.razorpayMonthly && (
                 <Button
-                  variant={RAZORPAY_ENABLED ? "outline" : "default"}
+                  variant={plusPayment.razorpay ? "outline" : "default"}
                   onClick={() => void subscribe()}
                   disabled={busy !== null}
                 >
-                  {busy === "stripe" ? <Spinner /> : <CreditCard />} Pay by card
+                  {busy === "monthly" ? <Spinner /> : <CreditCard />} Subscribe monthly with Razorpay
                 </Button>
               )}
               <Button variant="ghost" onClick={() => setOpen(true)}>
                 <Sparkles /> See what&apos;s included
               </Button>
             </div>
+            <p className="text-sm text-muted-foreground">
+              {!canPayHere ? "Open Loveline in your browser to see payment options. " :
+                plusPayment.razorpayMonthly ? "Razorpay shows your monthly price and renewal terms before you pay. " :
+                  !plusPayment.razorpay ? "Online checkout is currently unavailable. " : ""}
+              The Loveline owner can also grant Plus for free.
+            </p>
           </>
         )}
+        <GiftCode />
       </CardContent>
       <PlusDialog open={open} onOpenChange={setOpen} />
     </Card>

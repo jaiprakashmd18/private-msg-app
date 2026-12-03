@@ -10,6 +10,8 @@ export function describeSystemEvent(
 ): string {
   const actor = nameOf(actorId);
   switch (event.type) {
+    case "missed_call":
+      return `Missed ${event.mode} call`;
     case "group_created":
       return `${actor} created the group "${event.title}"`;
     case "member_added":

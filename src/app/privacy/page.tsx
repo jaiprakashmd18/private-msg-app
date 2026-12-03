@@ -20,8 +20,7 @@ export default function PrivacyPage() {
         <section>
           <h2>Who can use this app</h2>
           <p>
-            You sign in with your Google account, or with your email and a password. Only email addresses the
-            administrator has approved can sign in; nobody can create an account here by themselves.
+            You can create a Loveline account and sign in with Google or with your email and a password.
           </p>
         </section>
 
@@ -33,7 +32,12 @@ export default function PrivacyPage() {
               optional bio. We never receive your Google password. If you use a password here, only a one-way
               (bcrypt) hash of it is stored, never the password itself.
             </li>
+            <li>This browser keeps recent text from up to 12 opened chats for offline reading. Signing out or enabling app lock clears those copies. Photos and voice notes stay online.</li>
             <li>Your conversations, messages, attachments, and when messages were delivered and read.</li>
+            <li>
+              If you sync or import contacts, Loveline checks the selected email addresses and phone numbers against
+              verified member accounts. It keeps the account matches and the time of your last sync.
+            </li>
             <li>
               If you use them: special dates, your shared list, love notes waiting to be sent (only you can see those
               until they&apos;re delivered) and your chat wallpaper and colour. View-once photos are deleted after

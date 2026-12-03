@@ -7,6 +7,7 @@ import { useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { useApp } from "@/components/app-provider";
 import { AppLockCard } from "@/components/app-lock/app-lock-card";
+import { NotificationPrivacy } from "@/components/settings/notification-privacy";
 import { PlusCard } from "@/components/plus/plus-card";
 import { SignOutButton } from "@/components/auth/sign-out-button";
 import { PhotoEditor } from "@/components/photo-editor";
@@ -147,7 +148,12 @@ export function SettingsView() {
 
           <PasswordCard />
 
-          <PlusCard />
+          <div id="plus" className="grid gap-3">
+            <PlusCard />
+            <Link href="/coach" className="w-fit py-2 text-primary underline">Open Loveline Coach</Link>
+          </div>
+
+          <NotificationPrivacy />
 
           <AppLockCard />
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { isOfficialAccount } from "@/lib/official-account";
+import { OfficialBadge } from "@/components/official-badge";
 import {
   ChevronLeft,
   ChevronRight,
@@ -28,9 +30,16 @@ import { toast } from "sonner";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "@/components/app-provider";
 import { useChat } from "@/components/chat/chat-provider";
+import { enqueue } from "../../../public/offline-outbox.js";
+import { TextOutbox } from "./text-outbox";
+import { CallBack, CallButtons } from "./call-provider";
 import { Composer, type EditingState, type ReplyingState } from "@/components/chat/composer";
+import { useSharedChatStyle } from "@/hooks/use-shared-chat-style";
 import { ChatSearch } from "@/components/chat/chat-search";
+import { conversationName } from "@/components/chat/conversation-list";
 import { ConversationInfoDialog } from "@/components/chat/conversation-info-dialog";
+import { WelcomeSupport } from "@/components/welcome-support";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { AppearanceDialog } from "@/components/chat/couple/appearance-dialog";
 import { DailyQuestionDialog, dailyQuestionStatus } from "@/components/chat/couple/daily-question";
 import { DatePlansDialog } from "@/components/chat/couple/date-plans-dialog";
@@ -64,11 +73,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { saveOfflineChat } from "@/lib/offline-chats";
 import { useConversationMessages } from "@/hooks/use-conversation-messages";
 import { useLiveRows } from "@/hooks/use-live-rows";
 import { useSignedUrl } from "@/hooks/use-signed-url";
 import { useTyping } from "@/hooks/use-typing";
 import { AVATARS_BUCKET } from "@/lib/constants";
+import { canForward, forwardMessage } from "@/lib/data/forward";
 import { deleteChatForMe, listConversationMembers } from "@/lib/data/chat";
 import {
   getChatAppearance,
@@ -158,7 +169,33 @@ export function ConversationView({ conversationId }: { conversationId: string })
   const [locating, setLocating] = useState(false);
   const router = useRouter();
   const [infoOpen, setInfoOpen] = useState(false);
-  const [panel, setPanel] = useState<"list" | "dates" | "notes" | "look" | "daily" | "mood" | "plans" | null>(null);
+  const [forwarding, setForwarding] = useState<{ id: string; keys: Map<string,string> } | null>(null);
+  const [forwardBusy, setForwardBusy] = useState(false);
+  const forwardLock = useRef(false);
+  const forwardDestinations = forwarding ? conversations.filter(c =>
+    c.id !== conversationId && (c.kind === "group" || (c.other_is_active && !isOfficialAccount(c.other_email)))) : [];
+
+  async function forwardTo(destination: string) {
+    if (!forwarding || forwardLock.current) return;
+    forwardLock.current = true;
+    setForwardBusy(true);
+    const key = forwarding.keys.get(destination) ?? crypto.randomUUID();
+    forwarding.keys.set(destination, key);
+    try {
+      const sent = await forwardMessage(supabase, access.user_id, forwarding.id, destination, key);
+      requestPushForMessage(sent.id);
+      refreshSoon();
+      toast.success("Message forwarded");
+      setForwarding(null);
+    } catch (error) {
+      reportError(error, "Could not forward the message.");
+    } finally {
+      forwardLock.current = false;
+      setForwardBusy(false);
+    }
+  }
+
+  const [panel, setPanel] = useState<"list" | "dates" | "notes" | "look" | "daily" | "mood" | "plans" | "support" | null>(null);
   // Loveline Plus: the couple pack is unlocked if either partner subscribes.
   const [otherPlus, setOtherPlus] = useState(false);
   const [plus, setPlus] = useState<{ open: boolean; feature?: string }>({ open: false });
@@ -198,9 +235,10 @@ export function ConversationView({ conversationId }: { conversationId: string })
   const { rows: dailyAnswers, reload: reloadDaily } = useLiveRows<DailyAnswer>("daily_answers", conversationId, () =>
     listDailyAnswers(supabase, conversationId, today),
   );
+  const shared = useSharedChatStyle(conversationId);
   const [appearance, setAppearance] = useState<ChatAppearance>({ wallpaper_path: null, bubble_color: null });
   const [burst, setBurst] = useState(0);
-  const { url: wallpaperUrl } = useSignedUrl(AVATARS_BUCKET, appearance.wallpaper_path);
+  const { url: wallpaperUrl } = useSignedUrl(isGroup ? AVATARS_BUCKET : "chat-wallpapers", isGroup ? appearance.wallpaper_path : shared.wallpaper);
   const { rows: specialDates, reload: reloadDates } = useLiveRows<SpecialDate>("special_dates", conversationId, () =>
     listSpecialDates(supabase, conversationId),
   );
@@ -212,6 +250,7 @@ export function ConversationView({ conversationId }: { conversationId: string })
   const prevFirstIdRef = useRef<string | undefined>(undefined);
   const prevScrollHeightRef = useRef(0);
   const [now, setNow] = useState(() => Date.now());
+  const theme = shared.theme ?? (new Date(now).toISOString().startsWith("2026-12") ? "doomsday" : null);
 
   // Re-evaluate edit eligibility periodically.
   useEffect(() => {
@@ -337,9 +376,25 @@ export function ConversationView({ conversationId }: { conversationId: string })
     if (lastMessage?.sender_id) clearUser(lastMessage.sender_id);
   }, [lastMessage?.id, lastMessage?.sender_id, clearUser]);
 
-  const title = isGroup ? (summary?.title ?? "Group") : displayNameOf(summary?.other_display_name, summary?.other_email);
+  const title = summary ? conversationName(summary) : displayNameOf(null, null);
+  useEffect(() => {
+    if (summary && !loading && !error) saveOfflineChat(access.user_id, conversationId, title, messages, nameOf, summary.kind === "group" || (summary.other_is_active && !isOfficialAccount(summary.other_email)));
+  }, [access.user_id, conversationId, title, summary, messages, nameOf, loading, error]);
   const editWindowMs = (settings?.edit_window_minutes ?? 15) * 60_000;
+  const officialUpdates = summary?.kind === "direct" && isOfficialAccount(summary.other_email);
   const otherInactive = summary?.kind === "direct" ? !summary.other_is_active : false;
+
+  useEffect(() => {
+    if (summary?.kind !== "direct") return;
+    const collect = () => {
+      if (navigator.onLine && !document.hidden) void supabase.rpc("collect_missed_calls", { p_chat: conversationId })
+        .then(({ data }) => { if (data > 0) void reload(); });
+    };
+    collect();
+    const timer = setInterval(collect, 15000);
+    document.addEventListener("visibilitychange", collect);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", collect); };
+  }, [supabase, conversationId, summary?.kind, reload]);
 
   const typingText = formatTyping(typingIds.map((id) => (isGroup ? nameOf(id) : "")).filter(Boolean));
   const subtitle = (() => {
@@ -443,6 +498,16 @@ export function ConversationView({ conversationId }: { conversationId: string })
 
   const handleSend = useCallback(
     (body: string, files: PendingFile[]) => {
+      if (!navigator.onLine) {
+        if (files.length || replyingTo) {
+          toast.error("Reconnect to send attachments or quoted replies.");
+          return false;
+        }
+        try { enqueue(access.user_id, conversationId, body); }
+        catch (error) { reportError(error, "Could not save the offline message."); return false; }
+        notifyStopped();
+        return true;
+      }
       if (files.some((f) => f.viewOnce)) {
         // A view-once photo travels alone; any text follows as its own message.
         send("", files, null);
@@ -453,7 +518,7 @@ export function ConversationView({ conversationId }: { conversationId: string })
       setReplyingTo(null);
       notifyStopped();
     },
-    [send, replyingTo, notifyStopped],
+    [send, replyingTo, notifyStopped, access.user_id, conversationId, reportError],
   );
 
   const replyState: ReplyingState | null = replyingTo
@@ -479,7 +544,7 @@ export function ConversationView({ conversationId }: { conversationId: string })
 
   return (
     <>
-      <div className={cn("conversation-canvas relative flex min-h-0 flex-1 flex-col", appearance.bubble_color && `bubble-${appearance.bubble_color}`)}>
+      <div className={cn("conversation-canvas relative flex min-h-0 flex-1 flex-col", theme ? `chat-theme-${theme}` : appearance.bubble_color ? `bubble-${appearance.bubble_color}` : !appearance.wallpaper_path && "chat-theme-midnight-rose")}>
         {wallpaperUrl && (
           <div
             aria-hidden
@@ -533,7 +598,7 @@ export function ConversationView({ conversationId }: { conversationId: string })
                 </span>
                 <div className="min-w-0">
                   <div className="flex items-center gap-1">
-                    <h2 className="truncate text-base font-semibold tracking-tight">{title}</h2>
+                    <h2 className="truncate text-base font-semibold tracking-tight">{title}{!isGroup && <OfficialBadge email={summary?.other_email} />}</h2>
                     <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                   </div>
                   <p
@@ -558,10 +623,16 @@ export function ConversationView({ conversationId }: { conversationId: string })
                 <Skeleton className="h-4 w-24 rounded-full" />
               </div>
             )}
+            {!isGroup && !officialUpdates && !otherInactive && summary?.other_user_id && <CallButtons chat={conversationId} peer={summary.other_user_id} />}
+            {!isGroup && !officialUpdates && summary && (
+              <Button asChild size="icon-sm" variant="ghost" className="shrink-0 text-primary">
+                <Link href={`/chat/${conversationId}/space`} aria-label="Our Space" title="Our Space"><Heart /></Link>
+              </Button>
+            )}
             <div className="shrink-0">
               {summary && (
                 <div className="flex h-10 items-center gap-0.5 rounded-xl border bg-card px-1">
-                <DropdownMenu>
+                {!officialUpdates && <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant="ghost"
@@ -584,7 +655,7 @@ export function ConversationView({ conversationId }: { conversationId: string })
                       </DropdownMenuItem>
                     ))}
                   </DropdownMenuContent>
-                </DropdownMenu>
+                </DropdownMenu>}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="icon-sm" aria-label="More" className="relative size-8 rounded-full text-primary hover:bg-foreground/10">
@@ -598,6 +669,7 @@ export function ConversationView({ conversationId }: { conversationId: string })
                     <DropdownMenuItem onSelect={() => setSearching(true)}>
                       <Search /> Search in chat
                     </DropdownMenuItem>
+                    {!officialUpdates && <>
                     <DropdownMenuItem onSelect={() => setPanel("mood")}>
                       <Smile /> My mood
                     </DropdownMenuItem>
@@ -654,13 +726,21 @@ export function ConversationView({ conversationId }: { conversationId: string })
                     >
                       <Clock /> Love note for later {!coupleUnlocked && <Sparkles className="ml-auto size-3.5 text-primary" aria-label="Plus feature" />}
                     </DropdownMenuItem>
+                    {!isGroup && <DropdownMenuItem onSelect={() => {
+                      if (access.is_plus) router.push("/coach");
+                      else setPlus({ open: true, feature: "Loveline Coach" });
+                    }}>
+                      <Sparkles /> Loveline Coach
+                    </DropdownMenuItem>}
                     <DropdownMenuItem onSelect={() => setPanel("look")}>
                       <Palette /> Chat look
                     </DropdownMenuItem>
+                    </>}
                     <DropdownMenuSeparator />
                     <DropdownMenuItem onSelect={() => setInfoOpen(true)}>
                       <Info /> {isGroup ? "Group info" : "Contact info"}
                     </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setPanel("support")}>Welcome &amp; support</DropdownMenuItem>
                     <DropdownMenuItem destructive onSelect={() => setConfirmDeleteChat(true)}>
                       <Trash2 /> Delete chat
                     </DropdownMenuItem>
@@ -670,6 +750,13 @@ export function ConversationView({ conversationId }: { conversationId: string })
               )}
             </div>
           </div>
+        {shared.pin && (
+          <button type="button" onClick={() => setJumpTarget(shared.pin!.id)}
+            className="mx-3 mb-2 flex w-[calc(100%-1.5rem)] min-w-0 items-center gap-2 rounded-xl border bg-muted px-3 py-2 text-left text-sm">
+            <span className="shrink-0 font-semibold text-primary">Pinned</span>
+            <span className="truncate">{shared.pin.body || "Open pinned media"}</span>
+          </button>
+        )}
         {searching && (
           <ChatSearch
             conversationId={conversationId}
@@ -763,6 +850,8 @@ export function ConversationView({ conversationId }: { conversationId: string })
                       <Fragment key={m.id}>
                         {divider}
                         <SystemMessage event={m.system_event} actorId={m.sender_id} nameOf={nameOf} />
+                        {m.system_event.type === "missed_call" && m.system_event.recipient === access.user_id && !officialUpdates && !otherInactive &&
+                          <div className="text-center"><CallBack chat={conversationId} peer={m.system_event.caller} mode={m.system_event.mode} /></div>}
                       </Fragment>
                     );
                   }
@@ -792,6 +881,7 @@ export function ConversationView({ conversationId }: { conversationId: string })
                         myId={access.user_id}
                         grouped={grouped}
                         tail={tail}
+                        senderEmail={m.sender_id ? memberById.get(m.sender_id)?.email : undefined}
                         senderName={isGroup ? nameOf(m.sender_id) : undefined}
                         nameOf={nameOf}
                         receipt={receipt}
@@ -803,7 +893,25 @@ export function ConversationView({ conversationId }: { conversationId: string })
                         onDelete={() => setConfirmDelete(m.id)}
                         onRetry={() => retry(m.client_id)}
                         onDiscard={() => discard(m.client_id)}
-                        onReply={() => {
+                        onSaveMemory={!isGroup && !m.deleted_at && !m.local_status && !m.attachments?.some((file) => file.view_once) ? () =>
+                          requirePlus("Saved memories", () => {
+                            void supabase.rpc("set_couple_memory", { p_chat: conversationId, p_message: m.id, p_action: "save" })
+                              .then(({ error }) => {
+                                if (error) reportError(error, "Could not save this memory.");
+                                else toast.success("Saved to Our Space");
+                              });
+                          }) : undefined}
+                        pinned={shared.pin?.id === m.id}
+                        onPin={!m.deleted_at && !m.local_status && !m.attachments?.some((file) => file.view_once) ? () => {
+                          void supabase.rpc("pin_chat_message", {
+                            p_chat: conversationId, p_message: m.id, p_pin: shared.pin?.id !== m.id,
+                          }).then(({ error }) => {
+                            if (error) reportError(error, "Could not update the pinned message.");
+                            else void shared.refresh();
+                          });
+                        } : undefined}
+                        onForward={canForward(m) ? () => setForwarding({ id: m.id, keys: new Map() }) : undefined}
+                        onReply={officialUpdates ? undefined : () => {
                           setEditing(null);
                           setReplyingTo(m);
                         }}
@@ -834,7 +942,13 @@ export function ConversationView({ conversationId }: { conversationId: string })
           </div>
         </div>
         <div className="relative z-10 shrink-0 border-t bg-background">
-          <Composer
+          <TextOutbox chat={conversationId} />
+          {officialUpdates ? (
+            <div className="px-4 py-3 text-center">
+              <p className="text-sm font-semibold">Official Loveline updates</p>
+              <p className="text-xs text-muted-foreground">Only Jai can post here. <button className="underline" onClick={() => setPanel("support")}>Contact support</button></p>
+            </div>
+          ) : <Composer
             disabled={loading || otherInactive}
             disabledReason={otherInactive ? `${title} no longer has access, so you can't send new messages.` : undefined}
             attachmentsEnabled={settings?.attachments_enabled ?? false}
@@ -848,7 +962,7 @@ export function ConversationView({ conversationId }: { conversationId: string })
             onCancelEdit={() => setEditing(null)}
             onCancelReply={() => setReplyingTo(null)}
             onTyping={notifyTyping}
-          />
+          />}
         </div>
       </div>
 
@@ -916,9 +1030,35 @@ export function ConversationView({ conversationId }: { conversationId: string })
         onOpenChange={(o) => setPanel(o ? "mood" : null)}
         onChanged={loadMoods}
       />
+      <Dialog open={panel === "support"} onOpenChange={(open) => { if (!open) setPanel(null); }}>
+        <DialogContent aria-describedby={undefined} className="max-h-[85dvh] overflow-y-auto">
+          <DialogTitle>Welcome to Loveline 💚</DialogTitle>
+          <WelcomeSupport />
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!forwarding} onOpenChange={open => { if (!open && !forwardLock.current) setForwarding(null); }}>
+        <DialogContent aria-describedby={undefined}>
+          <DialogTitle>Forward to a chat</DialogTitle>
+          <div className="grid max-h-[55dvh] gap-1 overflow-y-auto">
+            {forwardDestinations.map(c =>
+              <Button key={c.id} variant="ghost" className="justify-start" disabled={forwardBusy} onClick={() => void forwardTo(c.id)}>
+                <span className="truncate">{conversationName(c)}</span>
+              </Button>
+            )}
+            {forwardDestinations.length === 0 &&
+              <p className="text-sm text-muted-foreground">Start another chat to forward this message.</p>}
+          </div>
+          {forwardBusy && <p role="status">Forwarding…</p>}
+        </DialogContent>
+      </Dialog>
       <AppearanceDialog
         conversationId={conversationId}
         appearance={appearance}
+        sharedTheme={shared.theme}
+        defaultIsDoomsday={theme === "doomsday" && shared.theme === null}
+        sharedWallpaper={shared.wallpaper}
+        allowSharedTheme={summary?.kind === "direct"}
+        onSharedChanged={shared.refresh}
         open={panel === "look"}
         onOpenChange={(o) => setPanel(o ? "look" : null)}
         onChanged={setAppearance}

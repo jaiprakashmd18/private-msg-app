@@ -1,8 +1,10 @@
+import { AnnouncementForm } from "@/components/admin/announcement-form";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { getSettings } from "@/lib/access";
+import { isOfficialAccount } from "@/lib/official-account";
+import { getAccess, getSettings } from "@/lib/access";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import type { AdminStats } from "@/types/app";
@@ -39,6 +41,7 @@ export default async function AdminOverviewPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
         <p className="text-sm text-muted-foreground">Usage and access at a glance. No message content is shown here.</p>
       </div>
+      {isOfficialAccount((await getAccess())?.email) && <AnnouncementForm />}
       <section aria-label="Access" className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Stat label="Approved accounts" value={stats.allowlist_total} />
         <Stat label="Access requests waiting" value={typeof pending === "number" ? pending : 0} hint="See Access requests" />

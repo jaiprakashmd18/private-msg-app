@@ -46,6 +46,15 @@ describe("service worker notifications", () => {
     );
   });
 
+  it("shows an incoming call without marking chat messages delivered", async () => {
+    const fetch = vi.fn(async () => new Response());
+    const sw = loadServiceWorker([], fetch);
+    const url = "/chat/12345678-1234-1234-1234-123456789abc";
+    await sw.dispatch("push", pushEvent({ title: "Incoming video call", url, tag: "call-test" }));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(sw.showNotification).toHaveBeenCalledWith("Incoming video call", expect.objectContaining({ data: { url } }));
+  });
+
   it("stays quiet when that conversation is already open on screen", async () => {
     const sw = loadServiceWorker([{ url: "https://app.example/chat/c1", focused: true, visibilityState: "visible" }]);
     await sw.dispatch("push", pushEvent({ title: "Alex", body: "hi", url: "/chat/c1", tag: "c1" }));

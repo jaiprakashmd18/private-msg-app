@@ -8,9 +8,6 @@
  */
 import { APP_NAME } from "@/lib/env";
 
-/** The browser knows Razorpay is on when its (public) key id is set. */
-export const RAZORPAY_ENABLED = Boolean(process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID);
-
 interface RazorpaySuccess {
   razorpay_order_id: string;
   razorpay_payment_id: string;
@@ -129,4 +126,17 @@ export async function payWithRazorpay(): Promise<PayResult> {
     rzp.on("payment.failed", () => resolve({ ok: false, message: "Payment failed or was cancelled. No charge was made." }));
     rzp.open();
   });
+}
+
+
+export async function startRazorpayMonthly(): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    const response = await fetch("/api/billing/razorpay/subscription", { method: "POST" });
+    const result = await response.json();
+    if (!response.ok || !result.url) return { ok: false, message: result.error?.message ?? "Monthly checkout is unavailable." };
+    window.location.assign(result.url);
+    return { ok: true };
+  } catch {
+    return { ok: false, message: "Couldn’t open Razorpay. Try again." };
+  }
 }

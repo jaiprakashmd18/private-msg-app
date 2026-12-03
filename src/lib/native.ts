@@ -8,6 +8,7 @@
  * Plugins are loaded on demand, so browsers never download them.
  */
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import type { ContactDetails } from "@/lib/contact-sync";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 /** The app's id; also its URL scheme (com.jaiprakash.ghostline://…). */
@@ -77,6 +78,16 @@ export function pathForAppUrl(rawUrl: string, siteOrigin: string): string | null
   const allowed = ["/auth/callback", "/chat", "/settings", "/login"];
   if (!allowed.some((p) => path === p || path.startsWith(`${p}/`))) return null;
   return `${path}${url.search}`;
+}
+
+const nativeContacts = registerPlugin<{ pick(): Promise<{ contacts: ContactDetails[] }> }>("LovelineContacts");
+
+export function hasNativeContactPicker(): boolean {
+  return nativePlatform() === "ios" && Capacitor.isPluginAvailable("LovelineContacts");
+}
+
+export async function pickNativeContacts(): Promise<ContactDetails[]> {
+  return (await nativeContacts.pick()).contacts;
 }
 
 // --- Push notifications ----------------------------------------------------------

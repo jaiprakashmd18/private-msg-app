@@ -7,6 +7,7 @@ import { useApp } from "@/components/app-provider";
 import { heartbeat, listConversations, markAllDelivered } from "@/lib/data/chat";
 import { deliverDueItems } from "@/lib/data/couple";
 import { displayNameOf } from "@/lib/format";
+import { forgetOfflineChat, pruneOfflineChats } from "@/lib/offline-chats";
 import { tapFor } from "@/lib/love";
 import { requestPushForMessage, setAppBadge } from "@/lib/pwa-client";
 import type { ConversationSummary, Message, Reaction } from "@/types/app";
@@ -52,15 +53,19 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deliveredTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const applyInbox = useCallback((rows: ConversationSummary[]) => {
+    pruneOfflineChats(new Set(rows.map(row => row.id)));
+    setConversations(rows);
+  }, []);
   const refresh = useCallback(async () => {
     try {
-      setConversations(await listConversations(supabase));
+      applyInbox(await listConversations(supabase));
     } catch (error) {
       reportError(error, "Could not load conversations.");
     } finally {
       setLoading(false);
     }
-  }, [supabase, reportError]);
+  }, [supabase, reportError, applyInbox]);
 
   const scheduleRefresh = useCallback(() => {
     if (refreshTimer.current) clearTimeout(refreshTimer.current);
@@ -87,14 +92,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     listConversations(supabase)
-      .then((rows) => !cancelled && setConversations(rows))
+      .then((rows) => !cancelled && applyInbox(rows))
       .catch((error) => reportError(error, "Could not load conversations."))
       .finally(() => !cancelled && setLoading(false));
     markAllDelivered(supabase).catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [supabase, reportError]);
+  }, [supabase, reportError, applyInbox]);
 
   useEffect(() => {
     const channel: RealtimeChannel = supabase
@@ -117,12 +122,16 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         }
       })
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, (payload) => {
-        emit({ type: "update", message: payload.new as Message });
+        const message = payload.new as Message;
+        forgetOfflineChat(message.conversation_id);
+        emit({ type: "update", message });
         scheduleRefresh();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "conversation_members" }, () => {
         scheduleRefresh();
       })
+      .on("postgres_changes", { event: "*", schema: "public", table: "chat_nicknames" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "direct_message_requests" }, scheduleRefresh)
       // "Subscribed to PostgreSQL" arrives a moment after SUBSCRIBED; changes made
       // in between are only caught by refreshing once the feed is really live.
       .on("system", {}, (payload: { extension?: string; status?: string }) => {

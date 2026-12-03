@@ -1,3 +1,4 @@
+import { SeasonalSnow } from "@/components/seasonal-snow";
 import type { Metadata, Viewport } from "next";
 import { Toaster } from "sonner";
 import { NativeBridge } from "@/components/native/native-bridge";
@@ -9,7 +10,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: { default: APP_NAME, template: `%s · ${APP_NAME}` },
-  description: "Private, invitation-only messaging.",
+  description: "Private messaging for couples.",
   robots: { index: false, follow: false },
   referrer: "no-referrer",
   applicationName: APP_NAME,
@@ -19,7 +20,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#120b11",
+  themeColor: "#0a110e",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -44,6 +45,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           Skip to content
         </a>
         {children}
+        <SeasonalSnow />
         <Toaster
           theme="dark"
           position="top-center"

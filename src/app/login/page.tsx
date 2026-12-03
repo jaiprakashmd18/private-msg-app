@@ -7,7 +7,7 @@ import { APP_NAME } from "@/lib/env";
 export const metadata: Metadata = { title: "Sign in" };
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
-  const { error, detail } = await searchParams;
+  const { error } = await searchParams;
   return (
     <main
       id="main"
@@ -19,7 +19,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
           {APP_NAME}
         </div>
         <p className="max-w-[14ch] text-4xl font-semibold leading-[1.06] tracking-[-0.055em] sm:text-5xl lg:text-7xl">
-          Private messaging for invited members.
+          A little space for two.
         </p>
         <Link href="/privacy" className="hidden self-start text-sm text-[#f6d4e1] underline underline-offset-4 lg:block">
           Privacy notice
@@ -29,7 +29,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
       <section className="grid items-center px-5 pb-[max(2rem,env(safe-area-inset-bottom))] pt-8 sm:px-10 lg:pt-[max(2rem,env(safe-area-inset-top))]">
         <div className="mx-auto w-full max-w-md">
           <h1 className="mb-5 text-3xl font-semibold tracking-tight">Sign in</h1>
-          <LoginForm errorKey={typeof error === "string" ? error : undefined} errorDetail={typeof detail === "string" ? detail : undefined} />
+          <LoginForm errorKey={typeof error === "string" ? error : undefined} />
           <Link href="/privacy" className="mt-6 inline-block text-sm text-muted-foreground underline underline-offset-4 lg:hidden">
             Privacy notice
           </Link>

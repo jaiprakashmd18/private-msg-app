@@ -23,7 +23,7 @@ export interface SubscriptionState {
   status: "active" | "trialing" | "past_due" | "canceled" | "inactive";
   current_period_end: string | null;
   cancel_at_period_end: boolean;
-  source: "stripe" | "apple" | "google" | "admin" | null;
+  source: "razorpay" | "stripe" | "apple" | "google" | "admin" | null;
 }
 
 export interface AppSettings {
@@ -47,6 +47,7 @@ export type AttachmentKind = "image" | "audio" | "video" | "file";
 
 /** Group events shown as centered notes ("Alex added Sam"). */
 export type SystemEvent =
+  | { type: "missed_call"; mode: "voice" | "video"; caller: string; recipient: string }
   | { type: "group_created"; title: string }
   | { type: "member_added"; user_id: string }
   | { type: "member_removed"; user_id: string }
@@ -63,6 +64,7 @@ export type SystemEvent =
   | { type: "date_reminder"; date_id: string; kind: SpecialDateKind; title: string; years: number };
 
 export interface ConversationSummary {
+  nicknames?: Record<string, string>;
   id: string;
   kind: ConversationKind;
   /** Group name (groups only). */

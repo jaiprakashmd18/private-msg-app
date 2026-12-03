@@ -1,11 +1,14 @@
 "use client";
 
+import { clearOfflineChats } from "@/lib/offline-chats";
 import { disableNativePush } from "@/lib/native";
 import { disablePush } from "@/lib/pwa-client";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 /** Signs out on the server (clears cookies, logs the event) and locally. */
 export async function signOut(everywhere = false) {
+  clearOfflineChats();
+  document.cookie = "offline_session=;path=/;max-age=0";
   // Stop this device receiving notifications for the account being signed out.
   await Promise.race([
     Promise.all([

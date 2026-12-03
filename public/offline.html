@@ -1,28 +1,89 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#120b11">
-<title>Offline</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a110e"><title>Offline chats · Loveline</title>
 <style>
-  :root { color-scheme: dark; }
-  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; background: #120b11; color: #fbeaf1;
-         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 16px; box-sizing: border-box; }
-  main { max-width: 320px; text-align: center; }
-  img { width: 56px; height: 56px; border-radius: 14px; }
-  h1 { font-size: 20px; margin: 16px 0 6px; }
-  p { color: #c9a6b8; margin: 0 0 20px; }
-  button { background: #f6a8bb; color: #2b101c; border: 0; border-radius: 10px; padding: 10px 18px; font: inherit; font-weight: 600; cursor: pointer; }
-  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-</style>
-</head>
-<body>
-<main>
-  <img src="/icons/icon-192.png?v=rose" alt="">
-  <h1>You're offline</h1>
-  <p>Check your internet connection. Your messages are safe and will load when you're back online.</p>
-  <button onclick="location.reload()">Try again</button>
-</main>
-</body>
-</html>
+:root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#0a110e;color:#f3faf0}
+body{max-width:38rem;margin:auto;padding:max(1rem,env(safe-area-inset-top)) 1rem 3rem}
+h1{line-height:1.2;overflow-wrap:anywhere}p,time{color:#cbdbc5}button,a{font:inherit;color:#deffca}
+button{background:#212b1f;border:1px solid #53674b;border-radius:1rem;padding:.8rem 1rem;cursor:pointer;text-align:left;overflow-wrap:anywhere}
+#content{display:grid;gap:.6rem;margin:1rem 0}article{background:#212b1f;padding:.75rem 1rem;border-radius:1rem;white-space:pre-wrap;overflow-wrap:anywhere}
+small{display:block;color:#cae4be;margin-bottom:.25rem}
+</style></head>
+<body><main><h1 id="title">Offline chats</h1><p id="status" role="status"></p><div id="content"></div><a href="/chat">Reconnect to messages</a></main>
+<script type="module">
+import { enqueue, queued, revise } from "/offline-outbox.js";
+const prefix = "loveline:offline:";
+const heading = document.getElementById("title");
+const statusLine = document.getElementById("status");
+const content = document.getElementById("content");
+function selectedChat() { return location.pathname.match(/^\/chat\/([a-f0-9-]+)\/?$/i)?.[1]; }
+function button(label, action) {
+  const node = document.createElement("button");
+  node.textContent = label;
+  node.onclick = action;
+  content.append(node);
+}
+function render() {
+  const selected = selectedChat();
+  heading.textContent = "Offline chats";
+  statusLine.textContent = "Open a conversation online first to save its recent text on this device.";
+  content.replaceChildren();
+  if (document.hidden || !/^\/(?:chat(?:\/|$)|$)/.test(location.pathname)) return;
+  try {
+    const cookies = document.cookie.split("; ");
+    const session = cookies.find(c => c.startsWith("offline_session="))?.slice(16);
+    if (!session || session !== localStorage.getItem(prefix + "session")) return;
+    if (cookies.includes("app_lock=1") || localStorage.getItem("app-lock:v1:" + session.split(".")[0])) {
+      statusLine.textContent = "Reconnect to unlock Loveline on this device."; return;
+    }
+    const chats = Object.keys(localStorage).filter(k => k.startsWith(prefix) && k !== prefix + "session")
+      .map(k => ({ ...JSON.parse(localStorage.getItem(k)), id: k.slice(prefix.length) }))
+      .sort((a,b) => b.time - a.time);
+    const chat = chats.find(c => c.id === selected);
+    if (chat) {
+      heading.textContent = chat.title;
+      statusLine.textContent = "Offline · Saved " + new Date(chat.time).toLocaleString();
+      button("← All saved chats", () => { location.assign("/chat"); });
+      for (const row of chat.rows) {
+        const bubble = document.createElement("article");
+        const meta = document.createElement("small");
+        meta.textContent = row.who + " · " + new Date(row.at).toLocaleString();
+        bubble.append(meta, document.createTextNode(row.text)); content.append(bubble);
+      }
+      const user = session.split(".")[0];
+      for (const row of queued(user).filter(item => item.chat === chat.id)) {
+        const line = document.createElement("p");
+        line.textContent = row.body + " · " + ({waiting:"Waiting for internet",sending:"Confirming delivery",failed:"Could not send"}[row.state]);
+        content.append(line);
+        if (row.state !== "sending") {
+          button("Edit", async () => {
+            const value = prompt("Edit queued message",row.body);
+            if (value !== null) { await revise(user,row.id,value); render(); }
+          });
+          button("Cancel", async () => { await revise(user,row.id,null); render(); });
+        }
+      }
+      if (chat.writable) {
+        const input = document.createElement("textarea");
+        input.maxLength = 4000; input.placeholder = "Write an offline message";
+        input.setAttribute("aria-label","Offline message"); content.append(input);
+        button("Queue message", () => {
+          try { enqueue(user,chat.id,input.value); render(); }
+          catch (error) { statusLine.textContent = error.message; }
+        });
+      }
+      if (!chat.rows.length) statusLine.textContent += " · No saved text messages";
+    } else if (chats.length) {
+      statusLine.textContent = "Offline · Choose a saved conversation. Reconnect to send or receive messages.";
+      for (const item of chats) button(item.title, () => { location.assign("/chat/" + encodeURIComponent(item.id)); });
+    }
+  } catch { content.replaceChildren(); }
+}
+render();
+window.addEventListener("storage", render);
+window.addEventListener("pageshow", render);
+document.addEventListener("visibilitychange", render);
+window.addEventListener("online", () => location.replace(selectedChat() ? location.pathname : "/chat"));
+</script></body></html>

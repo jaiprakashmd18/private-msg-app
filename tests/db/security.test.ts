@@ -33,25 +33,26 @@ beforeAll(async () => {
   });
 });
 
-describe("allowlist enforcement at sign-up", () => {
+describe("public sign-up and account restrictions", () => {
   const hook = (user: object) =>
     asOwner<{ r: { error?: { http_code: number; message: string } } }>(
       "select public.before_user_created_hook($1::jsonb) as r",
       [JSON.stringify({ user })],
     );
 
-  it("rejects a Google account whose email is not approved", async () => {
-    await expect(insertAuthUser(randomUUID(), freshEmail())).rejects.toThrow(/not authorized/i);
+  it.each(["google", "email"])("registers a new %s account as a member", async (provider) => {
+    const id = randomUUID();
+    await insertAuthUser(id, freshEmail(), provider);
+    const [access] = await asUser<{ role: string }>(id, "select role from public.my_access()");
+    expect(access.role).toBe("member");
   });
 
-  it("rejects self-service sign-ups (email/password, magic link, phone, anonymous) even for approved emails", async () => {
+  it("rejects phone and anonymous accounts even for approved emails", async () => {
     const email = freshEmail();
     await asOwner("insert into public.authorized_emails (email) values ($1)", [email]);
-    await expect(insertAuthUser(randomUUID(), email, "email")).rejects.toThrow(/Only Google sign-in/i);
-    await expect(insertAuthUser(randomUUID(), email, "phone")).rejects.toThrow(/Only Google sign-in/i);
-    await expect(
-      asOwner("insert into auth.users (id, is_anonymous) values ($1, true)", [randomUUID()]),
-    ).rejects.toThrow(/Only Google sign-in/i);
+    await expect(insertAuthUser(randomUUID(), email, "phone")).rejects.toThrow(/not authorized/i);
+    await expect(asOwner("insert into auth.users (id, is_anonymous) values ($1, true)", [randomUUID()]))
+      .rejects.toThrow(/not authorized/i);
   });
 
   it("rejects a disabled email", async () => {
@@ -69,22 +70,20 @@ describe("allowlist enforcement at sign-up", () => {
     expect(p.email).toBe(email);
   });
 
-  it("auth hook rejects unapproved or phone accounts and accepts approved Google/email accounts", async () => {
+  it("auth hook accepts Google and email accounts and rejects phone accounts", async () => {
     const google = { provider: "google", providers: ["google"] };
     const [denied] = await hook({ email: freshEmail(), app_metadata: google });
-    expect(denied.r.error?.http_code).toBe(403);
+    expect(denied.r).toEqual({});
 
     const email = freshEmail();
     await asOwner("insert into public.authorized_emails (email) values ($1)", [email]);
     const [allowed] = await hook({ email, app_metadata: google });
     expect(allowed.r).toEqual({});
 
-    // Email accounts pass the hook only when approved; the auth.users trigger
-    // then accepts only administrator-created ones (see "password sign-in").
     const [emailAccount] = await hook({ email, app_metadata: { provider: "email", providers: ["email"] } });
     expect(emailAccount.r).toEqual({});
     const [unapprovedEmail] = await hook({ email: freshEmail(), app_metadata: { provider: "email" } });
-    expect(unapprovedEmail.r.error?.http_code).toBe(403);
+    expect(unapprovedEmail.r).toEqual({});
     const [phone] = await hook({ email, app_metadata: { provider: "phone", providers: ["phone"] } });
     expect(phone.r.error?.http_code).toBe(403);
   });
@@ -1027,25 +1026,12 @@ describe("online status", () => {
 });
 
 describe("access requests", () => {
-  const google = { provider: "google", providers: ["google"] };
-  const tryGoogleSignIn = (email: string, name = "New Person") =>
-    asOwner("select public.before_user_created_hook($1::jsonb) as r", [
-      JSON.stringify({
-        user: { email, app_metadata: google, user_metadata: { full_name: name, avatar_url: "https://lh3.googleusercontent.com/a/x" } },
-      }),
-    ]);
-
-  it("an unapproved Google sign-in creates a request (no account); repeats are counted", async () => {
+  it("new Google sign-ins no longer create access requests", async () => {
     const email = freshEmail();
-    await tryGoogleSignIn(email);
-    await tryGoogleSignIn(email);
-    const [req] = await asOwner<{ status: string; attempts: number; display_name: string; picture_url: string }>(
-      "select * from public.access_requests where email = $1",
-      [email],
-    );
-    expect(req).toMatchObject({ status: "pending", attempts: 2, display_name: "New Person" });
-    expect(req.picture_url).toMatch(/^https:\/\//);
-    expect(await asOwner("select 1 from auth.users where email = $1", [email])).toHaveLength(0);
+    await asOwner("select public.before_user_created_hook($1::jsonb)", [
+      JSON.stringify({ user: { email, app_metadata: { provider: "google" } } }),
+    ]);
+    expect(await asOwner("select 1 from public.access_requests where email = $1", [email])).toHaveLength(0);
   });
 
   it("non-Google sign-up attempts don't create requests", async () => {
@@ -1060,7 +1046,7 @@ describe("access requests", () => {
     const admin = await createUser({ role: "admin" });
     const member = await createUser();
     const email = freshEmail();
-    await tryGoogleSignIn(email, "Dana");
+    await asOwner("insert into public.access_requests (email, display_name) values ($1, 'Dana')", [email]);
     const [req] = await asOwner<{ id: string }>("select id from public.access_requests where email = $1", [email]);
 
     expect(await asUser(member.id, "select * from public.access_requests")).toHaveLength(0);
@@ -1085,20 +1071,7 @@ describe("access requests", () => {
     expect(logs).toHaveLength(1);
   });
 
-  it("declined requests stay declined when the person tries again", async () => {
-    const admin = await createUser({ role: "admin" });
-    const email = freshEmail();
-    await tryGoogleSignIn(email);
-    const [req] = await asOwner<{ id: string }>("select id from public.access_requests where email = $1", [email]);
-    await asUser(admin.id, "select public.admin_decline_request($1)", [req.id]);
-    await tryGoogleSignIn(email);
-    const [after] = await asOwner<{ status: string; attempts: number }>(
-      "select status, attempts from public.access_requests where id = $1",
-      [req.id],
-    );
-    expect(after).toEqual({ status: "declined", attempts: 2 });
-    await expect(insertAuthUser(randomUUID(), email)).rejects.toThrow(/not authorized/i);
-  });
+
 });
 
 describe("profile and group photos", () => {
@@ -1155,15 +1128,13 @@ describe("password sign-in", () => {
       [id, email],
     ).then(() => id);
 
-  it("accepts a new password account only right after an admin prepared it, once", async () => {
+  it("preserves the admin password setup flow and consumes its grant", async () => {
     const admin = await createUser({ role: "admin" });
     const email = freshEmail();
     const [entry] = await asOwner<{ id: string }>(
       "insert into public.authorized_emails (email, label) values ($1, 'Pat') returning id",
       [email],
     );
-    // Self-service password sign-up for an approved email: refused.
-    await expect(passwordAccount(email)).rejects.toThrow(/Only Google sign-in/i);
 
     const [prep] = await asUser<{ user_id: string | null; email: string }>(
       admin.id,
@@ -1173,20 +1144,13 @@ describe("password sign-in", () => {
     expect(prep).toEqual({ user_id: null, email });
     const id = await passwordAccount(email);
     // The grant is single-use.
-    await expect(passwordAccount(email)).rejects.toThrow(/Only Google sign-in/i);
+    expect(await asOwner("select 1 from private.password_account_grants where email = $1", [email])).toHaveLength(0);
 
     const [access] = await asUser<{ is_active: boolean; has_password: boolean; has_google: boolean; display_name: string }>(
       id,
       "select * from public.my_access()",
     );
     expect(access).toMatchObject({ is_active: true, has_password: true, has_google: false, display_name: "Pat" });
-  });
-
-  it("an expired grant doesn't work", async () => {
-    const email = freshEmail();
-    await asOwner("insert into public.authorized_emails (email) values ($1)", [email]);
-    await asOwner("insert into private.password_account_grants (email, expires_at) values ($1, now() - interval '1 second')", [email]);
-    await expect(passwordAccount(email)).rejects.toThrow(/Only Google sign-in/i);
   });
 
   it("only admins can prepare a password, never for admin or disabled entries, and the flag clears once the member changes it", async () => {
@@ -1242,4 +1206,15 @@ describe("password sign-in", () => {
     await asOwner("update auth.users set encrypted_password = '$2a$10$chosenbymember' where id = $1", [member.id]);
     expect((await myAccess())[0].must_change_password).toBe(false);
   });
+});
+
+it("reserves an invitation email only for its sender and deduplicates retries", async () => {
+  const sender = await createUser();
+  const other = await createUser();
+  const email = freshEmail();
+  const reserve = "select public.reserve_invite_email($1) as reserved";
+  await asUser(sender.id, "select public.invite_contact($1)", [email]);
+  expect(await asUser(other.id, reserve, [email])).toEqual([{ reserved: false }]);
+  expect(await asUser(sender.id, reserve, [email])).toEqual([{ reserved: true }]);
+  expect(await asUser(sender.id, reserve, [email])).toEqual([{ reserved: false }]);
 });
